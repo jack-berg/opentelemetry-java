@@ -8,9 +8,7 @@ package io.opentelemetry.exporter.logging.otlp;
 import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.logs.OtlpStdoutLogRecordExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.logs.OtlpStdoutLogRecordExporterBuilder;
-import io.opentelemetry.sdk.autoconfigure.spi.logs.ConfigurableLogRecordExporterProvider;
 import io.opentelemetry.sdk.common.export.MemoryMode;
-import io.opentelemetry.sdk.logs.export.LogRecordExporter;
 import java.io.OutputStream;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
@@ -22,8 +20,6 @@ class OtlpStdoutLogRecordExporterTest
     super(
         TestDataExporter.forLogs(),
         OtlpStdoutLogRecordExporter.class,
-        ConfigurableLogRecordExporterProvider.class,
-        LogRecordExporter.class,
         "OtlpStdoutLogRecordExporter{jsonWriter=StreamJsonWriter{outputStream=stdout}, wrapperJsonObject=true, memoryMode=IMMUTABLE_DATA}");
   }
 

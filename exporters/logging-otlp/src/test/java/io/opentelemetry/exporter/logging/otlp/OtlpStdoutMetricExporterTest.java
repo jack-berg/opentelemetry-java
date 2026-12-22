@@ -7,23 +7,16 @@ package io.opentelemetry.exporter.logging.otlp;
 
 import static io.opentelemetry.sdk.testing.assertj.OpenTelemetryAssertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.when;
 
-import com.google.common.collect.ImmutableMap;
-import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.metrics.OtlpStdoutMetricExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.metrics.OtlpStdoutMetricExporterBuilder;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
-import io.opentelemetry.sdk.autoconfigure.spi.metrics.ConfigurableMetricExporterProvider;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import io.opentelemetry.sdk.metrics.Aggregation;
 import io.opentelemetry.sdk.metrics.InstrumentType;
 import io.opentelemetry.sdk.metrics.data.AggregationTemporality;
 import io.opentelemetry.sdk.metrics.export.AggregationTemporalitySelector;
 import io.opentelemetry.sdk.metrics.export.DefaultAggregationSelector;
-import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import java.io.OutputStream;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
@@ -36,8 +29,6 @@ class OtlpStdoutMetricExporterTest
     super(
         TestDataExporter.forMetrics(),
         OtlpStdoutMetricExporter.class,
-        ConfigurableMetricExporterProvider.class,
-        MetricExporter.class,
         "OtlpStdoutMetricExporter{jsonWriter=StreamJsonWriter{outputStream=stdout}, wrapperJsonObject=true, memoryMode=IMMUTABLE_DATA, aggregationTemporalitySelector=AggregationTemporalitySelector{COUNTER=CUMULATIVE, UP_DOWN_COUNTER=CUMULATIVE, HISTOGRAM=CUMULATIVE, OBSERVABLE_COUNTER=CUMULATIVE, OBSERVABLE_UP_DOWN_COUNTER=CUMULATIVE, OBSERVABLE_GAUGE=CUMULATIVE, GAUGE=CUMULATIVE}, defaultAggregationSelector=DefaultAggregationSelector{COUNTER=default, UP_DOWN_COUNTER=default, HISTOGRAM=default, OBSERVABLE_COUNTER=default, OBSERVABLE_UP_DOWN_COUNTER=default, OBSERVABLE_GAUGE=default, GAUGE=default}}");
   }
 
@@ -77,40 +68,6 @@ class OtlpStdoutMetricExporterTest
         .setOutputStreamMapper(outputStreamMapper)
         .setOutput(outputStream)
         .build();
-  }
-
-  /** Test configuration specific to metric exporter. */
-  @Test
-  void providerMetricConfig() {
-    OtlpStdoutMetricExporter exporter =
-        exporterFromProvider(
-            DefaultConfigProperties.createFromMap(
-                ImmutableMap.of(
-                    "otel.exporter.otlp.metrics.temporality.preference",
-                    "DELTA",
-                    "otel.exporter.otlp.metrics.default.histogram.aggregation",
-                    "BASE2_EXPONENTIAL_BUCKET_HISTOGRAM")));
-
-    assertThat(exporter.getAggregationTemporality(InstrumentType.COUNTER))
-        .isEqualTo(AggregationTemporality.DELTA);
-
-    assertThat(exporter.getDefaultAggregation(InstrumentType.HISTOGRAM))
-        .isEqualTo(Aggregation.base2ExponentialBucketHistogram());
-  }
-
-  @Test
-  void componentProviderMetricConfig() {
-    DeclarativeConfigProperties properties = spy(DeclarativeConfigProperties.empty());
-    when(properties.getString("temporality_preference")).thenReturn("DELTA");
-    when(properties.getString("default_histogram_aggregation"))
-        .thenReturn("BASE2_EXPONENTIAL_BUCKET_HISTOGRAM");
-
-    OtlpStdoutMetricExporter exporter = exporterFromComponentProvider(properties);
-    assertThat(exporter.getAggregationTemporality(InstrumentType.COUNTER))
-        .isEqualTo(AggregationTemporality.DELTA);
-
-    assertThat(exporter.getDefaultAggregation(InstrumentType.HISTOGRAM))
-        .isEqualTo(Aggregation.base2ExponentialBucketHistogram());
   }
 
   @Test

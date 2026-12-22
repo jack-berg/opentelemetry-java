@@ -24,10 +24,30 @@ dependencies {
   compileOnly(project(":api:incubator"))
   compileOnly(project(":sdk-extensions:autoconfigure-spi"))
 
-  testImplementation(project(":api:incubator"))
   testImplementation(project(":sdk:testing"))
-  testImplementation(project(":sdk-extensions:autoconfigure-spi"))
 
   testImplementation("com.google.guava:guava")
   testImplementation("org.skyscreamer:jsonassert")
+}
+
+testing {
+  suites {
+    register<JvmTestSuite>("testIncubating") {
+      dependencies {
+        implementation(sourceSets.test.get().output)
+        implementation(project(":api:incubator"))
+        implementation(project(":sdk:testing"))
+        implementation(project(":sdk-extensions:autoconfigure-spi"))
+
+        implementation("com.google.guava:guava")
+        implementation("org.skyscreamer:jsonassert")
+      }
+    }
+  }
+}
+
+tasks {
+  check {
+    dependsOn(testing.suites)
+  }
 }

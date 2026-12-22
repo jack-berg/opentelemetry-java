@@ -5,22 +5,14 @@
 
 package io.opentelemetry.exporter.logging.otlp;
 
-import static java.util.Collections.emptyMap;
-import static java.util.Collections.singletonMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.primitives.Bytes;
 import io.github.netmikey.logunit.api.LogCapturer;
-import io.opentelemetry.api.config.DeclarativeConfigProperties;
 import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
-import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
-import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
-import io.opentelemetry.sdk.autoconfigure.spi.declarativeconfig.ComponentProvider;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.common.export.MemoryMode;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
@@ -34,11 +26,12 @@ import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import javax.annotation.Nullable;
@@ -58,8 +51,6 @@ abstract class AbstractOtlpStdoutExporterTest<T> {
 
   private static PrintStream systemOut;
 
-  private static final String TYPE = "experimental-otlp/stdout";
-
   private static final ByteArrayOutputStream SYSTEM_OUT_STREAM = new ByteArrayOutputStream();
   private static final PrintStream SYSTEM_OUT_PRINT_STREAM = new PrintStream(SYSTEM_OUT_STREAM);
 
@@ -68,23 +59,17 @@ abstract class AbstractOtlpStdoutExporterTest<T> {
   private final String defaultConfigString;
   private final TestDataExporter<? super T> testDataExporter;
   protected final Class<?> exporterClass;
-  private final Class<?> providerClass;
-  private final Class<?> componentProviderType;
 
   @TempDir Path tempDir;
 
   public AbstractOtlpStdoutExporterTest(
       TestDataExporter<? super T> testDataExporter,
       Class<?> exporterClass,
-      Class<?> providerClass,
-      Class<?> componentProviderType,
       String defaultConfigString) {
     this.testDataExporter = testDataExporter;
     this.exporterClass = exporterClass;
-    this.providerClass = providerClass;
     logs = LogCapturer.create().captureForType(exporterClass);
     this.defaultConfigString = defaultConfigString;
-    this.componentProviderType = componentProviderType;
   }
 
   protected abstract T createExporter(
@@ -273,284 +258,119 @@ abstract class AbstractOtlpStdoutExporterTest<T> {
   @Test
   void defaultToString() {
     assertThat(createDefaultExporter()).hasToString(defaultConfigString);
-
-    assertThat(exporterFromProvider(DefaultConfigProperties.createFromMap(emptyMap())))
-        .hasToString(defaultConfigString);
-  }
-
-  @Test
-  void providerConfig() {
-    assertThat(
-            exporterFromProvider(
-                DefaultConfigProperties.createFromMap(
-                    singletonMap("otel.java.exporter.memory_mode", "immutable_data"))))
-        .extracting("memoryMode")
-        .isEqualTo(MemoryMode.IMMUTABLE_DATA);
-    assertThat(
-            exporterFromProvider(
-                DefaultConfigProperties.createFromMap(
-                    singletonMap("otel.java.exporter.memory_mode", "reusable_data"))))
-        .extracting("memoryMode")
-        .isEqualTo(MemoryMode.REUSABLE_DATA);
-  }
-
-  @Test
-  void componentProviderConfig() {
-    DeclarativeConfigProperties properties = spy(DeclarativeConfigProperties.empty());
-    T exporter = exporterFromComponentProvider(properties);
-
-    assertThat(exporter).extracting("wrapperJsonObject").isEqualTo(true);
-    assertThat(exporter).extracting("memoryMode").isEqualTo(MemoryMode.IMMUTABLE_DATA);
-    assertThat(exporter)
-        .extracting("jsonWriter")
-        .extracting(Object::toString)
-        .isEqualTo("StreamJsonWriter{outputStream=stdout}");
-
-    when(properties.getString("memory_mode")).thenReturn("IMMUTABLE_DATA");
-    assertThat(exporterFromComponentProvider(properties))
-        .extracting("memoryMode")
-        .isEqualTo(MemoryMode.IMMUTABLE_DATA);
-
-    when(properties.getString("memory_mode")).thenReturn("REUSABLE_DATA");
-    assertThat(exporterFromComponentProvider(properties))
-        .extracting("memoryMode")
-        .isEqualTo(MemoryMode.REUSABLE_DATA);
-  }
-
-  @Test
-  void componentProviderConfigOutputStreamStdout() {
-    DeclarativeConfigProperties properties = spy(DeclarativeConfigProperties.empty());
-    when(properties.getString("output_stream")).thenReturn("stdout");
-
-    assertThat(exporterFromComponentProvider(properties))
-        .extracting("jsonWriter")
-        .extracting(Object::toString)
-        .isEqualTo("StreamJsonWriter{outputStream=stdout}");
-  }
-
-  static Stream<Arguments> outputStreamFileTestCases() {
-    return Stream.of(
-        Arguments.argumentSet("file uri", "test.jsonl"),
-        Arguments.argumentSet("missing parent directory", "missing/test.jsonl"));
-  }
-
-  @ParameterizedTest
-  @MethodSource("outputStreamFileTestCases")
-  void componentProviderConfigOutputStreamFile(String relativePath) throws Exception {
-    Path file = tempDir.resolve(relativePath);
-    DeclarativeConfigProperties properties = spy(DeclarativeConfigProperties.empty());
-    when(properties.getString("output_stream")).thenReturn(file.toUri().toString());
-
-    T exporter = exporterFromComponentProvider(properties);
-    testDataExporter.export(exporter);
-
-    String output = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).trim();
-    JSONAssert.assertEquals(
-        "Got \n" + output,
-        testDataExporter.getExpectedJson(/* withWrapper= */ true),
-        output,
-        false);
-
-    // an exporter created later for the same path appends instead of truncating
-    testDataExporter.shutdown(exporter);
-    T secondExporter = exporterFromComponentProvider(properties);
-    testDataExporter.export(secondExporter);
-    testDataExporter.shutdown(secondExporter);
-    assertThat(new String(Files.readAllBytes(file), StandardCharsets.UTF_8).trim().split("\n"))
-        .hasSize(2);
-  }
-
-  static Stream<Arguments> outputStreamUnrecognizedTestCases() {
-    return Stream.of(
-        Arguments.argumentSet("no scheme", "not-a-stream"),
-        Arguments.argumentSet("upper case stdout", "STDOUT"),
-        Arguments.argumentSet("upper case file scheme", "FILE:///test.jsonl"),
-        Arguments.argumentSet("unsupported scheme", "http://example.com/traces.jsonl"),
-        Arguments.argumentSet("relative file uri", "file://traces.jsonl"),
-        Arguments.argumentSet("malformed file uri", "file:///with space.jsonl"));
-  }
-
-  @ParameterizedTest
-  @MethodSource("outputStreamUnrecognizedTestCases")
-  void componentProviderConfigOutputStreamUnrecognized(String value) {
-    DeclarativeConfigProperties properties = spy(DeclarativeConfigProperties.empty());
-    when(properties.getString("output_stream")).thenReturn(value);
-
-    assertThatExceptionOfType(ConfigurationException.class)
-        .isThrownBy(() -> exporterFromComponentProvider(properties))
-        .withMessage(
-            "Unrecognized output_stream: " + value + ". Expected \"stdout\" or a file:// URI.");
-  }
-
-  @Test
-  void componentProviderConfigOutputStreamNotOpenable() {
-    DeclarativeConfigProperties properties = spy(DeclarativeConfigProperties.empty());
-    // the path exists but is a directory, so it cannot be opened for writing
-    when(properties.getString("output_stream")).thenReturn(tempDir.toUri().toString());
-
-    assertThatExceptionOfType(ConfigurationException.class)
-        .isThrownBy(() -> exporterFromComponentProvider(properties))
-        .withMessageStartingWith("Unable to open output_stream: ")
-        .withCauseInstanceOf(IOException.class);
-  }
-
-  @SuppressWarnings("unchecked") // Each test subclass selects a provider that creates T.
-  protected T exporterFromComponentProvider(DeclarativeConfigProperties properties) {
-    return (T)
-        StreamSupport.stream(
-                properties.getComponentLoader().load(ComponentProvider.class).spliterator(), false)
-            .filter(p -> {
-              return "otlp_file/development".equals(p.getName())
-                  && p.getType().equals(componentProviderType);
-            })
-            .findFirst()
-            .orElseThrow(() -> new IllegalStateException("No provider found"))
-            .create(properties);
-  }
-
-  @SuppressWarnings("unchecked") // Each test subclass selects a provider that creates T.
-  protected T exporterFromProvider(ConfigProperties config) {
-    Object provider = loadProvider(config);
-
-    try {
-      return (T)
-          provider
-              .getClass()
-              .getDeclaredMethod("createExporter", ConfigProperties.class)
-              .invoke(provider, config);
-    } catch (Exception e) {
-      throw new RuntimeException(e);
-    }
-  }
-
-  private Object loadProvider(ConfigProperties config) {
-    return StreamSupport.stream(
-            config.getComponentLoader().load(providerClass).spliterator(), false)
-        .filter(p -> {
-          try {
-            return AbstractOtlpStdoutExporterTest.TYPE.equals(
-                p.getClass().getDeclaredMethod("getName").invoke(p));
-          } catch (Exception e) {
-            throw new RuntimeException(e);
-          }
-        })
-        .findFirst()
-        .orElseThrow(() -> new IllegalStateException("No provider found"));
-  }
-
-  enum StreamTransformation {
-    GZIP,
-    PREFIX_SUFFIX_FRAMING,
-    TRUNCATION
-  }
-
-  static Stream<Arguments> outputStreamMapperTestCases() {
-    ImmutableList.Builder<Arguments> builder = ImmutableList.builder();
-    for (StreamTransformation transformation : StreamTransformation.values()) {
-      for (boolean mapperBeforeOutput : new boolean[] {false, true}) {
-        builder.add(
-            Arguments.argumentSet(
-                "transformation=" + transformation + ", mapperBeforeOutput=" + mapperBeforeOutput,
-                transformation,
-                mapperBeforeOutput));
-      }
-    }
-    return builder.build().stream();
   }
 
   @ParameterizedTest
   @MethodSource("outputStreamMapperTestCases")
-  void exportWithOutputStreamMapper(StreamTransformation transformation, boolean mapperBeforeOutput)
-      throws Exception {
-    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-    OutputStreamMapper mapper;
-    switch (transformation) {
-      case GZIP:
-        mapper = GZIPOutputStream::new;
-        break;
-      case PREFIX_SUFFIX_FRAMING:
-        mapper =
-            out -> {
-              out.write("PREFIX:".getBytes(StandardCharsets.UTF_8));
-              return new FilterOutputStream(out) {
-                @Override
-                public void write(byte[] b, int off, int len) throws IOException {
-                  out.write(b, off, len);
-                }
-
-                @Override
-                public void close() throws IOException {
-                  out.write(":SUFFIX".getBytes(StandardCharsets.UTF_8));
-                  super.close();
-                }
-              };
-            };
-        break;
-      case TRUNCATION:
-        mapper =
-            out ->
-                new FilterOutputStream(out) {
-                  private int remaining = 32;
-
-                  @Override
-                  public void write(int b) throws IOException {
-                    if (remaining > 0) {
-                      remaining--;
-                      out.write(b);
-                    }
-                  }
-
-                  @Override
-                  public void write(byte[] b, int off, int len) throws IOException {
-                    int toWrite = Math.min(len, remaining);
-                    if (toWrite > 0) {
-                      remaining -= toWrite;
-                      out.write(b, off, toWrite);
-                    }
-                  }
-                };
-        break;
-      default:
-        throw new IllegalStateException("Unexpected transformation: " + transformation);
-    }
-
-    T exporter =
+  void exportWithOutputStreamMapper(
+      OutputStreamMapper mapper,
+      Function<byte[], byte[]> expectedOutput,
+      boolean mapperBeforeOutput) {
+    ByteArrayOutputStream originalOutput = new ByteArrayOutputStream();
+    T originalExporter =
+        createExporter(originalOutput, MemoryMode.IMMUTABLE_DATA, /* wrapperJsonObject= */ true);
+    ByteArrayOutputStream mappedOutput = new ByteArrayOutputStream();
+    T mappedExporter =
         mapperBeforeOutput
-            ? createExporterWithMapperBeforeOutput(baos, mapper)
-            : createExporter(baos, mapper);
+            ? createExporterWithMapperBeforeOutput(mappedOutput, mapper)
+            : createExporter(mappedOutput, mapper);
 
-    // Export twice to verify whole-stream transformation behavior across consecutive exports
-    testDataExporter.export(exporter);
-    testDataExporter.export(exporter);
-    testDataExporter.shutdown(exporter);
-
-    String expectedJson = testDataExporter.getExpectedJson(/* withWrapper= */ true);
-    switch (transformation) {
-      case GZIP:
-        String decompressed = gunzip(baos.toByteArray()).trim();
-        String[] gzipLines = decompressed.split("\n");
-        assertThat(gzipLines).hasSize(2);
-        for (String line : gzipLines) {
-          JSONAssert.assertEquals("Got \n" + line, expectedJson, line, false);
-        }
-        break;
-      case PREFIX_SUFFIX_FRAMING:
-        String framed = new String(baos.toByteArray(), StandardCharsets.UTF_8);
-        assertThat(framed).startsWith("PREFIX:").endsWith(":SUFFIX");
-        String inner =
-            framed.substring("PREFIX:".length(), framed.length() - ":SUFFIX".length()).trim();
-        String[] framedLines = inner.split("\n");
-        assertThat(framedLines).hasSize(2);
-        for (String line : framedLines) {
-          JSONAssert.assertEquals("Got \n" + line, expectedJson, line, false);
-        }
-        break;
-      case TRUNCATION:
-        byte[] truncatedBytes = baos.toByteArray();
-        assertThat(truncatedBytes).hasSize(32);
-        assertThat(new String(truncatedBytes, StandardCharsets.UTF_8)).startsWith("{\"resource");
-        break;
+    for (int i = 0; i < 2; i++) {
+      assertThat(testDataExporter.export(originalExporter).isSuccess()).isTrue();
+      assertThat(testDataExporter.export(mappedExporter).isSuccess()).isTrue();
     }
+    assertThat(testDataExporter.shutdown(originalExporter).isSuccess()).isTrue();
+    assertThat(testDataExporter.shutdown(mappedExporter).isSuccess()).isTrue();
+
+    byte[] input = originalOutput.toByteArray();
+    assertThat(input).isNotEmpty();
+    assertThat(mappedOutput.toByteArray()).containsExactly(expectedOutput.apply(input));
+  }
+
+  static Stream<Arguments> outputStreamMapperTestCases() {
+    return Stream.of(false, true)
+        .flatMap(mapperBeforeOutput ->
+            Stream.of(
+                mapperTestCase(
+                    "gzip",
+                    GZIPOutputStream::new,
+                    AbstractOtlpStdoutExporterTest::gzip,
+                    mapperBeforeOutput),
+                mapperTestCase(
+                    "prefix/suffix",
+                    AbstractOtlpStdoutExporterTest::prefixSuffixStream,
+                    input ->
+                        Bytes.concat(
+                            "PREFIX:".getBytes(StandardCharsets.UTF_8),
+                            input,
+                            ":SUFFIX".getBytes(StandardCharsets.UTF_8)),
+                    mapperBeforeOutput),
+                mapperTestCase(
+                    "truncation",
+                    AbstractOtlpStdoutExporterTest::truncatingStream,
+                    input -> Arrays.copyOf(input, Math.min(32, input.length)),
+                    mapperBeforeOutput)));
+  }
+
+  private static Arguments mapperTestCase(
+      String name,
+      OutputStreamMapper mapper,
+      Function<byte[], byte[]> expectedOutput,
+      boolean mapperBeforeOutput) {
+    return Arguments.argumentSet(
+        name + ", mapperBeforeOutput=" + mapperBeforeOutput,
+        mapper,
+        expectedOutput,
+        mapperBeforeOutput);
+  }
+
+  private static byte[] gzip(byte[] input) {
+    ByteArrayOutputStream output = new ByteArrayOutputStream();
+    try (GZIPOutputStream gzip = new GZIPOutputStream(output)) {
+      gzip.write(input);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return output.toByteArray();
+  }
+
+  private static OutputStream prefixSuffixStream(OutputStream output) throws IOException {
+    output.write("PREFIX:".getBytes(StandardCharsets.UTF_8));
+    return new FilterOutputStream(output) {
+      @Override
+      public void write(byte[] b, int off, int len) throws IOException {
+        out.write(b, off, len);
+      }
+
+      @Override
+      public void close() throws IOException {
+        out.write(":SUFFIX".getBytes(StandardCharsets.UTF_8));
+        super.close();
+      }
+    };
+  }
+
+  private static OutputStream truncatingStream(OutputStream output) {
+    return new FilterOutputStream(output) {
+      private int remaining = 32;
+
+      @Override
+      public void write(int b) throws IOException {
+        if (remaining > 0) {
+          remaining--;
+          out.write(b);
+        }
+      }
+
+      @Override
+      public void write(byte[] b, int off, int len) throws IOException {
+        int toWrite = Math.min(len, remaining);
+        if (toWrite > 0) {
+          remaining -= toWrite;
+          out.write(b, off, toWrite);
+        }
+      }
+    };
   }
 
   private static String gunzip(byte[] compressed) throws IOException {

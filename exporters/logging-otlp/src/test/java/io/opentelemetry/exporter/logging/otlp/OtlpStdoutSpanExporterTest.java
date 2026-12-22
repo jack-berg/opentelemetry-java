@@ -8,9 +8,7 @@ package io.opentelemetry.exporter.logging.otlp;
 import io.opentelemetry.exporter.logging.otlp.internal.OutputStreamMapper;
 import io.opentelemetry.exporter.logging.otlp.internal.traces.OtlpStdoutSpanExporter;
 import io.opentelemetry.exporter.logging.otlp.internal.traces.OtlpStdoutSpanExporterBuilder;
-import io.opentelemetry.sdk.autoconfigure.spi.traces.ConfigurableSpanExporterProvider;
 import io.opentelemetry.sdk.common.export.MemoryMode;
-import io.opentelemetry.sdk.trace.export.SpanExporter;
 import java.io.OutputStream;
 import java.util.logging.Logger;
 import javax.annotation.Nullable;
@@ -21,8 +19,6 @@ class OtlpStdoutSpanExporterTest extends AbstractOtlpStdoutExporterTest<OtlpStdo
     super(
         TestDataExporter.forSpans(),
         OtlpStdoutSpanExporter.class,
-        ConfigurableSpanExporterProvider.class,
-        SpanExporter.class,
         "OtlpStdoutSpanExporter{jsonWriter=StreamJsonWriter{outputStream=stdout}, wrapperJsonObject=true, memoryMode=IMMUTABLE_DATA}");
   }
 
